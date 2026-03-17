@@ -2,6 +2,7 @@ import express from "express";
 import { Reporte } from "../models/reporte";
 import { authMiddleware, AuthRequest } from "../middlewares/auth.middleware";
 import { Usuario } from "../models/Usuario";
+import { io } from '../index'; 
 
 const router = express.Router();
 
@@ -95,7 +96,7 @@ router.post("/", authMiddleware, async (req: AuthRequest, res) => {
 
     await nuevoReporte.save();
 
-    // 👇 NOTIFICACIONES AUTOMÁTICAS
+    // 👇 NOTIFICACIONES AUTOMÁTICAS (push notifications)
     try {
       // Buscar usuarios con token a menos de 5km (excluyendo al creador)
       const usuariosCerca = await Usuario.find({
@@ -138,6 +139,10 @@ router.post("/", authMiddleware, async (req: AuthRequest, res) => {
       // No interrumpimos la creación del reporte
     }
 
+    // 👇 EMITIR EVENTO WEBSOCKET A TODOS LOS CLIENTES
+    io.emit('nuevo-reporte', nuevoReporte);
+    console.log('📢 Evento WebSocket "nuevo-reporte" emitido');
+
     res.status(201).json(nuevoReporte);
 
   } catch (error) {
@@ -178,9 +183,6 @@ router.get("/cercanos", async (req, res) => {
     res.status(500).json({ error: "Error al obtener reportes" });
   }
 });
-
-
-
 
 // ============================================
 // FILTRAR REPORTES (GET /api/reportes/filtros)
@@ -286,29 +288,26 @@ router.post("/:id/confirmar", authMiddleware, async (req: AuthRequest, res) => {
       return res.status(404).json({ error: "Reporte no encontrado" });
     }
 
-    // Verificar si el usuario ya confirmó este reporte
-    // @ts-ignore
+    // Verificar si el usuario ya confirmó
     const yaConfirmo = reporte.confirmadoPor?.includes(req.usuario.id);
     
     if (yaConfirmo) {
-      return res.status(400).json({ 
-        error: "Ya confirmaste este reporte anteriormente" 
-      });
+      return res.status(400).json({ error: "Ya confirmaste este reporte anteriormente" });
     }
 
-    // Incrementar confirmaciones y agregar usuario al array
     reporte.confirmaciones += 1;
-    // @ts-ignore
-    reporte.confirmadoPor.push(req.usuario.id);
+    reporte.confirmadoPor?.push(req.usuario.id);
     
-    console.log(`📊 Reporte ${reporte._id}: confirmaciones = ${reporte.confirmaciones}`);
-
     if (reporte.confirmaciones >= 3) {
       reporte.estado = "confirmado";
-      console.log(`✅ Estado cambiado a: ${reporte.estado}`);
     }
 
     await reporte.save();
+
+    // 👇 EMITIR EVENTO DE CONFIRMACIÓN
+    io.emit('reporte-actualizado', reporte);
+    console.log(`📢 Evento "reporte-actualizado" emitido para reporte ${reporte._id}`);
+
     res.json(reporte);
 
   } catch (error) {
@@ -377,6 +376,11 @@ router.post("/:id/reportar-falso", authMiddleware, async (req: AuthRequest, res)
     }
 
     await reporte.save();
+
+    // 👇 EMITIR EVENTO DE ACTUALIZACIÓN (igual que con confirmar)
+    io.emit('reporte-actualizado', reporte);
+    console.log(`📢 Evento "reporte-actualizado" emitido para reporte falso ${reporte._id}`);
+
     res.json(reporte);
 
   } catch (error) {
@@ -384,5 +388,4 @@ router.post("/:id/reportar-falso", authMiddleware, async (req: AuthRequest, res)
     res.status(500).json({ error: "Error al reportar como falso" });
   }
 });
-
 export default router;
